@@ -15,6 +15,8 @@ import {
   Search,
   ShieldAlert,
   Stethoscope,
+  Trash2,
+  X,
 } from 'lucide-react';
 import { ASSETS, Lang } from '../data/clinicData';
 import {
@@ -91,6 +93,15 @@ export function AdminDashboard({
   const [savingUpdate, setSavingUpdate] = useState(false);
   const [saveMessage, setSaveMessage] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
+
+  // Delete confirmation & feedback state
+  const [deleteTarget, setDeleteTarget] = useState<ReferralRecord | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [actionNotice, setActionNotice] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
 
   const BackArrow = lang === 'ar' ? ArrowRight : ArrowLeft;
 
@@ -347,6 +358,101 @@ export function AdminDashboard({
       );
     } finally {
       setSavingUpdate(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!deleteTarget) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !deletingId) {
+        setDeleteTarget(null);
+        setDeleteError(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [deleteTarget, deletingId]);
+
+  const openDeleteConfirm = (item: ReferralRecord) => {
+    setDeleteError(null);
+    setActionNotice(null);
+    setDeleteTarget(item);
+  };
+
+  const closeDeleteConfirm = () => {
+    if (deletingId) return;
+    setDeleteTarget(null);
+    setDeleteError(null);
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget || !session?.access_token || deletingId) return;
+
+    const target = deleteTarget;
+    setDeletingId(target.id);
+    setDeleteError(null);
+    setActionNotice(null);
+
+    try {
+      const response = await fetch(
+        `/api/referrals/${encodeURIComponent(target.id)}?lang=${lang}`,
+        {
+          method: 'DELETE',
+          headers: {
+            Authorization: `Bearer ${session.access_token}`,
+            'X-Lang': lang,
+          },
+        }
+      );
+
+      const contentType = response.headers.get('content-type') || '';
+      const data = contentType.includes('application/json')
+        ? ((await response.json().catch(() => null)) as {
+            ok?: boolean;
+            deletedId?: string;
+            message?: string;
+          } | null)
+        : null;
+
+      if (!response.ok || !data?.ok || data.deletedId !== target.id) {
+        const errMsg =
+          data?.message ||
+          (lang === 'ar'
+            ? `تعذر حذف الطلب (HTTP ${response.status}). لم يتم حذف أي بيانات.`
+            : `Impossible de supprimer la demande (HTTP ${response.status}). Aucune donnée n’a été supprimée.`);
+        setDeleteError(errMsg);
+        setActionNotice({ type: 'error', text: errMsg });
+        return;
+      }
+
+      setReferrals((prev) => {
+        const next = prev.filter((r) => r.id !== target.id);
+        setSelectedId((curr) => {
+          if (curr !== target.id) return curr;
+          return next.length > 0 ? next[0].id : null;
+        });
+        return next;
+      });
+
+      setDeleteTarget(null);
+      setDeleteError(null);
+      setActionNotice({
+        type: 'success',
+        text:
+          data.message ||
+          (lang === 'ar'
+            ? `تم حذف الطلب ${target.ref_code} نهائياً بنجاح.`
+            : `La demande ${target.ref_code} a été supprimée définitivement.`),
+      });
+    } catch {
+      const netErr =
+        lang === 'ar'
+          ? 'تعذر الاتصال بالخادم أثناء محاولة الحذف. يرجى المحاولة مرة أخرى.'
+          : 'Erreur réseau lors de la suppression. Veuillez réessayer.';
+      setDeleteError(netErr);
+      setActionNotice({ type: 'error', text: netErr });
+    } finally {
+      setDeletingId(null);
     }
   };
 
@@ -651,6 +757,34 @@ export function AdminDashboard({
               />
             </div>
 
+            {actionNotice && (
+              <div
+                role={actionNotice.type === 'error' ? 'alert' : 'status'}
+                className={`rounded-xl p-4 border flex items-center justify-between gap-3 text-xs sm:text-sm font-medium ${
+                  actionNotice.type === 'success'
+                    ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                    : 'bg-red-50 border-red-200 text-[#B91C1C]'
+                }`}
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  {actionNotice.type === 'success' ? (
+                    <CheckCircle2 className="w-4 h-4 shrink-0" />
+                  ) : (
+                    <AlertCircle className="w-4 h-4 shrink-0" />
+                  )}
+                  <span>{actionNotice.text}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setActionNotice(null)}
+                  aria-label={lang === 'ar' ? 'إغلاق الإشعار' : 'Fermer'}
+                  className="p-1 rounded hover:bg-black/5 cursor-pointer shrink-0"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            )}
+
             {/* Split List & Details Workspace */}
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
               {/* Referrals List */}
@@ -673,39 +807,61 @@ export function AdminDashboard({
                     const isSelected = item.id === selectedId;
                     const meta = STATUS_META[item.status];
                     return (
-                      <button
+                      <div
                         key={item.id}
-                        type="button"
-                        onClick={() => setSelectedId(item.id)}
-                        className={`w-full text-start p-4 space-y-2 transition-colors cursor-pointer ${
+                        className={`flex items-stretch justify-between gap-2 transition-colors ${
                           isSelected ? 'bg-slate-50' : 'bg-white hover:bg-slate-50/70'
                         }`}
                       >
-                        <div className="flex items-center justify-between gap-2">
-                          <span
-                            dir="ltr"
-                            className="text-xs font-semibold text-[#1E2B7B] tabular-nums"
+                        <button
+                          type="button"
+                          onClick={() => setSelectedId(item.id)}
+                          className="flex-1 min-w-0 text-start p-4 space-y-2 cursor-pointer"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span
+                              dir="ltr"
+                              className="text-xs font-semibold text-[#1E2B7B] tabular-nums"
+                            >
+                              {item.ref_code}
+                            </span>
+                            <span
+                              className={`inline-block px-2.5 py-0.5 text-[11px] font-semibold border rounded-md whitespace-nowrap ${meta.badgeClass}`}
+                            >
+                              {meta[lang]}
+                            </span>
+                          </div>
+                          <div className="text-sm font-semibold text-slate-900 truncate">
+                            {item.doctor_name}
+                          </div>
+                          <div className="text-xs text-slate-500 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                            <span>{item.department_name}</span>
+                            <span aria-hidden="true">·</span>
+                            <span>{item.doctor_practice}</span>
+                          </div>
+                          <div className="text-[11px] text-slate-400">
+                            {formatDateTime(item.created_at)}
+                          </div>
+                        </button>
+
+                        <div className="flex items-start pt-3.5 pe-3 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => openDeleteConfirm(item)}
+                            disabled={deletingId === item.id}
+                            aria-label={
+                              lang === 'ar'
+                                ? `حذف الطلب ${item.ref_code}`
+                                : `Supprimer la demande ${item.ref_code}`
+                            }
+                            title={lang === 'ar' ? 'حذف الطلب' : 'Supprimer la demande'}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-[#B91C1C] bg-red-50 hover:bg-red-100 border border-red-200 rounded-lg transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
                           >
-                            {item.ref_code}
-                          </span>
-                          <span
-                            className={`inline-block px-2.5 py-0.5 text-[11px] font-semibold border rounded-md whitespace-nowrap ${meta.badgeClass}`}
-                          >
-                            {meta[lang]}
-                          </span>
+                            <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                            <span>{lang === 'ar' ? 'حذف' : 'Supprimer'}</span>
+                          </button>
                         </div>
-                        <div className="text-sm font-semibold text-slate-900">
-                          {item.doctor_name}
-                        </div>
-                        <div className="text-xs text-slate-500 flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                          <span>{item.department_name}</span>
-                          <span aria-hidden="true">·</span>
-                          <span>{item.doctor_practice}</span>
-                        </div>
-                        <div className="text-[11px] text-slate-400">
-                          {formatDateTime(item.created_at)}
-                        </div>
-                      </button>
+                      </div>
                     );
                   })
                 )}
@@ -737,13 +893,25 @@ export function AdminDashboard({
                         </div>
                       </div>
 
-                      <span
-                        className={`inline-block px-3 py-1 text-xs font-semibold border rounded-md whitespace-nowrap ${
-                          STATUS_META[selectedReferral.status].badgeClass
-                        }`}
-                      >
-                        {STATUS_META[selectedReferral.status][lang]}
-                      </span>
+                      <div className="flex items-center gap-2.5 flex-wrap">
+                        <span
+                          className={`inline-block px-3 py-1 text-xs font-semibold border rounded-md whitespace-nowrap ${
+                            STATUS_META[selectedReferral.status].badgeClass
+                          }`}
+                        >
+                          {STATUS_META[selectedReferral.status][lang]}
+                        </span>
+
+                        <button
+                          type="button"
+                          onClick={() => openDeleteConfirm(selectedReferral)}
+                          disabled={deletingId === selectedReferral.id}
+                          className="inline-flex items-center gap-1.5 px-3 py-1 text-xs font-semibold text-[#B91C1C] bg-red-50 hover:bg-red-100 border border-red-200 rounded-md transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                        >
+                          <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                          <span>{lang === 'ar' ? 'حذف الطلب' : 'Supprimer'}</span>
+                        </button>
+                      </div>
                     </div>
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
@@ -901,6 +1069,104 @@ export function AdminDashboard({
           </div>
         )}
       </main>
+
+      {/* Delete Confirmation Modal */}
+      {deleteTarget && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-[1px] flex items-center justify-center p-4"
+          onClick={closeDeleteConfirm}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="delete-confirm-title"
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md bg-white border border-slate-200 rounded-2xl shadow-xl p-6 space-y-5"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-start gap-3">
+                <div className="w-10 h-10 rounded-xl bg-red-50 border border-red-200 text-[#B91C1C] flex items-center justify-center shrink-0">
+                  <Trash2 className="w-5 h-5" />
+                </div>
+                <div className="space-y-1">
+                  <h2
+                    id="delete-confirm-title"
+                    className="font-editorial text-lg font-semibold text-slate-900"
+                  >
+                    {lang === 'ar'
+                      ? 'تأكيد حذف الطلب نهائياً'
+                      : 'Confirmer la suppression définitive'}
+                  </h2>
+                  <p className="text-xs text-slate-600 leading-relaxed">
+                    {lang === 'ar'
+                      ? 'سيتم حذف هذا الطلب نهائياً من قاعدة بيانات العيادة ولا يمكن التراجع عن هذه العملية.'
+                      : 'Cette demande sera supprimée définitivement de la base de données. Cette action est irréversible.'}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={closeDeleteConfirm}
+                disabled={Boolean(deletingId)}
+                aria-label={lang === 'ar' ? 'إغلاق' : 'Fermer'}
+                className="p-1 text-slate-400 hover:text-slate-700 rounded-lg cursor-pointer disabled:opacity-40"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-1.5 text-xs">
+              <div className="font-semibold text-[#1E2B7B] tabular-nums">
+                <bdi dir="ltr">{deleteTarget.ref_code}</bdi>
+              </div>
+              <div className="text-sm font-semibold text-slate-900">
+                {deleteTarget.doctor_name}
+              </div>
+              <div className="text-slate-600">
+                {deleteTarget.department_name} · {deleteTarget.doctor_practice}
+              </div>
+            </div>
+
+            {deleteError && (
+              <div
+                role="alert"
+                className="bg-red-50 border border-red-200 rounded-lg p-3 flex items-start gap-2 text-xs font-medium text-[#B91C1C]"
+              >
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>{deleteError}</span>
+              </div>
+            )}
+
+            <div className="flex items-center justify-end gap-3 pt-1">
+              <button
+                type="button"
+                onClick={closeDeleteConfirm}
+                disabled={Boolean(deletingId)}
+                className="px-4 py-2 text-xs sm:text-sm font-semibold text-slate-700 bg-white hover:bg-slate-50 border border-slate-300 rounded-lg transition-colors cursor-pointer disabled:opacity-50"
+              >
+                {lang === 'ar' ? 'إلغاء' : 'Annuler'}
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmDelete}
+                disabled={Boolean(deletingId)}
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs sm:text-sm font-semibold text-white bg-[#B91C1C] hover:bg-red-800 rounded-lg transition-colors cursor-pointer disabled:opacity-60"
+              >
+                <Trash2 className="w-4 h-4 shrink-0" />
+                <span>
+                  {deletingId
+                    ? lang === 'ar'
+                      ? 'جاري الحذف...'
+                      : 'Suppression...'
+                    : lang === 'ar'
+                    ? 'تأكيد الحذف'
+                    : 'Confirmer la suppression'}
+                </span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -630,3 +630,188 @@ export async function processBookingSubmission(
     };
   }
 }
+
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export interface ReferralDeletionInput {
+  referralId: string;
+  accessToken: string;
+  lang?: 'fr' | 'ar';
+}
+
+export interface ReferralDeletionResult {
+  status: number;
+  body: {
+    ok: boolean;
+    code?: string;
+    message?: string;
+    deletedId?: string;
+    refCode?: string;
+  };
+}
+
+export async function processReferralDeletion(
+  input: ReferralDeletionInput,
+  env: WorkerEnv
+): Promise<ReferralDeletionResult> {
+  const lang = input.lang === 'ar' ? 'ar' : 'fr';
+
+  try {
+    const token = sanitizeLine(input.accessToken, 4096);
+    if (!token) {
+      return {
+        status: 401,
+        body: {
+          ok: false,
+          code: 'UNAUTHORIZED',
+          message:
+            lang === 'ar'
+              ? 'يرجى تسجيل الدخول بحساب إداري مصرح له لتنفيذ الحذف.'
+              : 'Authentification requise pour supprimer une demande.',
+        },
+      };
+    }
+
+    const referralId = sanitizeLine(input.referralId, 64);
+    if (!UUID_REGEX.test(referralId)) {
+      return {
+        status: 400,
+        body: {
+          ok: false,
+          code: 'INVALID_ID',
+          message:
+            lang === 'ar'
+              ? 'معرّف الطلب غير صالح.'
+              : 'Identifiant de demande invalide.',
+        },
+      };
+    }
+
+    const supabaseAdmin = getSupabaseAdminClient(env);
+    if (!supabaseAdmin) {
+      return {
+        status: 503,
+        body: {
+          ok: false,
+          code: 'DATABASE_NOT_CONFIGURED',
+          message:
+            lang === 'ar'
+              ? 'خادم قاعدة البيانات غير مهيأ حالياً (SUPABASE_SECRET_KEY غير مضبوط).'
+              : 'Le serveur de base de données n’est pas configuré (SUPABASE_SECRET_KEY manquant).',
+        },
+      };
+    }
+
+    const { data: userData, error: authError } = await supabaseAdmin.auth.getUser(token);
+    if (authError || !userData?.user?.id) {
+      return {
+        status: 401,
+        body: {
+          ok: false,
+          code: 'UNAUTHORIZED',
+          message:
+            lang === 'ar'
+              ? 'انتهت صلاحية الجلسة أو الرمز غير صالح. يرجى إعادة تسجيل الدخول.'
+              : 'Session expirée ou invalide. Veuillez vous reconnecter.',
+        },
+      };
+    }
+
+    const { data: staffRow, error: staffError } = await supabaseAdmin
+      .from('staff_users')
+      .select('user_id, role')
+      .eq('user_id', userData.user.id)
+      .maybeSingle();
+
+    if (staffError) {
+      console.error('Supabase staff lookup failed:', staffError.message, staffError.code);
+      return {
+        status: 503,
+        body: {
+          ok: false,
+          code: 'DATABASE_ERROR',
+          message:
+            lang === 'ar'
+              ? 'تعذر التحقق من صلاحيات الحذف في قاعدة البيانات.'
+              : 'Impossible de vérifier vos autorisations administratives.',
+        },
+      };
+    }
+
+    if (!staffRow || (staffRow.role !== 'admin' && staffRow.role !== 'staff')) {
+      return {
+        status: 403,
+        body: {
+          ok: false,
+          code: 'FORBIDDEN',
+          message:
+            lang === 'ar'
+              ? 'غير مصرح لك بحذف الطلبات. هذه العملية مخصصة للطاقم الإداري المخول فقط.'
+              : 'Action non autorisée. Seul le personnel administratif habilité peut supprimer des demandes.',
+        },
+      };
+    }
+
+    const { data: deletedRows, error: deleteError } = await supabaseAdmin
+      .from('referrals')
+      .delete()
+      .eq('id', referralId)
+      .select('id, ref_code');
+
+    if (deleteError) {
+      console.error('Supabase referral delete failed:', deleteError.message, deleteError.code);
+      return {
+        status: 503,
+        body: {
+          ok: false,
+          code: 'DATABASE_ERROR',
+          message:
+            lang === 'ar'
+              ? 'تعذر حذف الطلب من قاعدة البيانات حالياً. يرجى المحاولة لاحقاً.'
+              : 'Impossible de supprimer la demande dans la base de données pour le moment.',
+        },
+      };
+    }
+
+    if (!deletedRows || deletedRows.length === 0) {
+      return {
+        status: 404,
+        body: {
+          ok: false,
+          code: 'NOT_FOUND',
+          message:
+            lang === 'ar'
+              ? 'الطلب غير موجود أو تم حذفه مسبقاً.'
+              : 'Demande introuvable ou déjà supprimée.',
+        },
+      };
+    }
+
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        deletedId: deletedRows[0].id,
+        refCode: deletedRows[0].ref_code,
+        message:
+          lang === 'ar'
+            ? `تم حذف الطلب ${deletedRows[0].ref_code} نهائياً بنجاح.`
+            : `La demande ${deletedRows[0].ref_code} a été supprimée définitivement.`,
+      },
+    };
+  } catch (err) {
+    console.error('Referral deletion error:', err);
+    return {
+      status: 500,
+      body: {
+        ok: false,
+        code: 'INTERNAL_ERROR',
+        message:
+          lang === 'ar'
+            ? 'حدث خطأ غير متوقع أثناء حذف الطلب.'
+            : 'Une erreur interne est survenue lors de la suppression.',
+      },
+    };
+  }
+}
+

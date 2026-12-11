@@ -6,6 +6,7 @@ import path from 'path';
 import { build as viteBuild, defineConfig, type Plugin } from 'vite';
 import {
   processBookingSubmission,
+  processReferralDeletion,
   processReferralSubmission,
   type WorkerEnv,
 } from './shared/referralCore.ts';
@@ -85,11 +86,65 @@ function cloudflarePagesApiDevPlugin(): Plugin {
     configureServer(server) {
       server.middlewares.use(async (req, res, next) => {
         const rawUrl = req.url || '/';
-        const pathname = rawUrl.split('?')[0].replace(/\/+$/, '') || '/';
+        const parsedUrl = new URL(rawUrl, 'http://localhost');
+        const pathname = parsedUrl.pathname.replace(/\/+$/, '') || '/';
 
         if (!pathname.startsWith('/api/')) {
           next();
           return;
+        }
+
+        if (pathname.startsWith('/api/referrals/')) {
+          const encodedId = pathname.slice('/api/referrals/'.length);
+          if (encodedId && !encodedId.includes('/')) {
+            const method = (req.method || 'GET').toUpperCase();
+            if (method === 'OPTIONS') {
+              res.statusCode = 204;
+              res.setHeader('Allow', 'DELETE, OPTIONS');
+              res.setHeader('Cache-Control', 'no-store');
+              res.end();
+              return;
+            }
+            if (method !== 'DELETE') {
+              sendJson(
+                res,
+                405,
+                {
+                  ok: false,
+                  code: 'METHOD_NOT_ALLOWED',
+                  message: 'Method not allowed.',
+                },
+                { Allow: 'DELETE, OPTIONS' }
+              );
+              return;
+            }
+            let referralId = '';
+            try {
+              referralId = decodeURIComponent(encodedId);
+            } catch {
+              sendJson(res, 400, {
+                ok: false,
+                code: 'INVALID_ID',
+                message: 'Invalid referral identifier.',
+              });
+              return;
+            }
+            const authHeader =
+              typeof req.headers.authorization === 'string' ? req.headers.authorization : '';
+            const accessToken = authHeader.toLowerCase().startsWith('bearer ')
+              ? authHeader.slice(7).trim()
+              : '';
+            const lang =
+              parsedUrl.searchParams.get('lang') === 'ar' || req.headers['x-lang'] === 'ar'
+                ? 'ar'
+                : 'fr';
+            const result = await processReferralDeletion(
+              { referralId, accessToken, lang },
+              readDevWorkerEnv()
+            );
+            sendJson(res, result.status, result.body);
+            return;
+          }
         }
 
         if (pathname !== '/api/referrals' && pathname !== '/api/bookings') {
