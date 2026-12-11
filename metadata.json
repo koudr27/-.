@@ -1,0 +1,6 @@
+{
+  "name": "Clinique KARA Oran",
+  "description": "Premier centre conventionné de chirurgie cardiovasculaire, thoracique et cardiologie interventionnelle en Algérie depuis 1990 — Es-Seddikia, Oran.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
