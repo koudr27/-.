@@ -1,0 +1,9 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "clinique-kara-oran",
+  "compatibility_date": "2026-04-01",
+  "pages_build_output_dir": "./dist",
+  "vars": {
+    "SUPABASE_URL": "https://peqphgrphxrbtdvqgfyp.supabase.co"
+  }
+}

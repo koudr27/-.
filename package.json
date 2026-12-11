@@ -8,7 +8,7 @@
     "start": "vite preview --host 0.0.0.0 --port 3000",
     "build": "vite build",
     "preview": "vite preview --host 0.0.0.0 --port 3000",
-    "pages:dev": "wrangler pages dev dist/pages --ip 0.0.0.0 --port 3000",
+    "pages:dev": "wrangler pages dev dist --ip 0.0.0.0 --port 3000",
     "clean": "rm -rf dist .wrangler",
     "lint": "tsc --noEmit"
   },
@@ -23,7 +23,6 @@
     "vite": "^8.3.0"
   },
   "devDependencies": {
-    "@cloudflare/vite-plugin": "^1.72.1",
     "@cloudflare/workers-types": "^5.20261209.1",
     "@types/node": "^22.14.0",
     "@types/react": "^19.3.0",
