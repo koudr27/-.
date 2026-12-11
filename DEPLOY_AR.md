@@ -8,7 +8,7 @@
 
 عند ربط مستودع GitHub بمشروع **Cloudflare Pages**، استخدم هذه الإعدادات بالضبط:
 
-- **Framework preset:** `Vite` (أو `None`)
+- **Framework preset:** `Vite` *(أو `None` — لا تختر `Hugo`)*
 - **Build command:** `npm run build`
 - **Build output directory:** `dist`
 - **Root directory (اختياري):** اتركه فارغاً (أو `/`) — **لا تضع أي مجلد مثل `نسخ`**.
